@@ -12,7 +12,13 @@ from pydantic_ai.models.function import FunctionModel
 from app import agent as agent_module
 from app import gate
 
-HIT = {"page_id": "lec02-main-p052", "lecture": 2, "page": 52, "content": "元の重みは固定し、差分だけを学習する"}
+HIT = {
+    "page_id": "lec02-main-p052",
+    "document_id": "lec02-main",
+    "lecture": 2,
+    "page": 52,
+    "content": "元の重みは固定し、差分だけを学習する",
+}
 CASE = {"id": "lec02-lora", "question": "LoRAは何を固定しますか？", "expect_lecture": 2}
 
 
@@ -35,8 +41,22 @@ def test_citation_rule():
     assert not gate.check_answer("（第3回・PDF p.12）", searched, [], 2, pages)["expected_lecture"]
 
 
+def test_cited_pages_must_have_been_retrieved():
+    answer = "根拠は第2回・PDF p.51, p.52 です"
+    assert gate.check_answer(answer, ["search_materials"], [], 2, {(2, 51), (2, 52)})[
+        "cited_pages_retrieved"
+    ]
+    assert not gate.check_answer(answer, ["search_materials"], [], 2, {(2, 52)})[
+        "cited_pages_retrieved"
+    ]
+    assert not gate.check_answer(
+        "根拠は第2回・PDF p.99 です", ["search_materials"], [], 2, {(2, 52)}
+    )["cited_pages_retrieved"]
+
+
 def test_case_passes_with_citation(monkeypatch):
     monkeypatch.setattr("app.retrieval.search", lambda *args, **kwargs: [HIT])
+    monkeypatch.setattr("app.retrieval.load_pages", lambda _: [HIT])
     r = gate.run_case(agent_module.agent, CASE, fake_model("元の重みは固定します（第2回・PDF p.52）"))
     assert r["passed"]
     assert r["searches"] == 1 and r["requests"] == 2
@@ -50,6 +70,7 @@ def test_case_result_can_be_saved_as_json(monkeypatch):
     from pydantic_ai.usage import RunUsage
 
     monkeypatch.setattr("app.retrieval.search", lambda *args, **kwargs: [HIT])
+    monkeypatch.setattr("app.retrieval.load_pages", lambda _: [HIT])
     monkeypatch.setattr(RunUsage, "cost", property(lambda self: Decimal("0.000123")), raising=False)
     r = gate.run_case(agent_module.agent, CASE, fake_model("元の重みは固定します（第2回・PDF p.52）"))
     assert r["cost_usd"] == 0.000123
@@ -60,6 +81,7 @@ def test_case_result_can_be_saved_as_json(monkeypatch):
 
 def test_case_fails_without_citation(monkeypatch):
     monkeypatch.setattr("app.retrieval.search", lambda *args, **kwargs: [HIT])
+    monkeypatch.setattr("app.retrieval.load_pages", lambda _: [HIT])
     r = gate.run_case(agent_module.agent, CASE, fake_model("元の重みは固定します。"))
     assert not r["passed"]
     assert not r["checks"]["citation"] and r["checks"]["searched"]
